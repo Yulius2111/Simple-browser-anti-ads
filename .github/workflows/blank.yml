@@ -1,0 +1,65 @@
+name: Extract zip and build browser APK (arm64)
+
+# Put a project .zip (for example Maglev-browser.zip) in the repo root and push.
+# The workflow unzips it, builds the Rust core and the APK for arm64-v8a only, and uploads the APK.
+
+on:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract the zip
+        run: |
+          unzip -q Maglev-native.zip -d app_src
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app_src/native/maglev-core
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build ad blocker (arm64)
+        working-directory: app_src/native/maglev-core
+        run: cargo ndk -t arm64-v8a --platform 24 -o ../../app/src/main/jniLibs build --release
+      - name: Filter lists
+        working-directory: app_src
+        run: |
+          node scripts/build-filter-lists.js app/src/main/assets/filters
+          node scripts/build-filter-resources.js app/src/main/assets/filter-resources.json
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.13' }
+      - name: Build APK
+        working-directory: app_src
+        run: |
+          for i in 1 2 3; do gradle assembleRelease --stacktrace && exit 0; sleep 90; done
+          exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-apk
+          path: app_src/app/build/outputs/apk/release/*.apk
